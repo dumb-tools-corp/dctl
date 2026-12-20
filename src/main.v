@@ -46,6 +46,7 @@ fn dispatch(sub string, args []string) int {
 		'capture-prep' { media.cmd_capture_prep(args) }
 		'sample-color' { media.cmd_sample_color(args) }
 		'doc-preview' { docpreview.cmd_doc_preview(args) }
+		'thumbnail' { docpreview.cmd_doc_thumbnail(args) }
 		// Desktop portal
 		'pick-folder' { portal.cmd_pick_folder(args) }
 		'pick-image' { portal.cmd_pick_image(args) }

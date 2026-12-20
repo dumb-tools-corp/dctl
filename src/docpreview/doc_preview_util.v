@@ -61,7 +61,7 @@ fn is_ps_ext(ext string) bool {
 }
 
 fn is_note_ext(ext string) bool {
-	return ext in ['.scrvn', '.xopp', '.rnote', '.svgz']
+	return ext in ['.scrvn', '.xopp', '.excalidraw', '.rnote', '.svgz']
 }
 
 fn is_office_ext(ext string) bool {
@@ -115,6 +115,52 @@ fn doc_thumb_cache_dir() string {
 		}
 	}
 	return d
+}
+
+fn persistent_cache_subdir(sub string, max_files int, trim_to int) string {
+	xdg := common.env_or('XDG_CACHE_HOME', '')
+	d := if xdg != '' {
+		os.join_path(xdg, 'dshell', sub)
+	} else {
+		os.join_path(common.expand_home('~'), '.cache', 'dshell', sub)
+	}
+	os.mkdir_all(d, mode: 0o700) or {}
+	os.chmod(d, 0o700) or {}
+	entries := os.ls(d) or { return d }
+	if entries.len > max_files {
+		mut files := []struct {
+			mtime i64
+			path  string
+		}{}
+		for name in entries {
+			p := os.join_path(d, name)
+			if os.is_file(p) {
+				files << struct {
+					mtime: os.file_last_mod_unix(p)
+					path:  p
+				}
+			}
+		}
+		files.sort(a.mtime < b.mtime)
+		if files.len > max_files {
+			for i in 0 .. files.len - trim_to {
+				os.rm(files[i].path) or {}
+			}
+		}
+	}
+	return d
+}
+
+fn persistent_thumb_cache_dir() string {
+	return persistent_cache_subdir('thumbs', 512, 384)
+}
+
+fn persistent_preview_meta_dir() string {
+	return persistent_cache_subdir('previews', 512, 384)
+}
+
+fn thumb_cache_dir_for(persist bool) string {
+	return if persist { persistent_thumb_cache_dir() } else { doc_thumb_cache_dir() }
 }
 
 fn doc_cache_key(path string, size i64, mtime i64, page int, scale int) string {

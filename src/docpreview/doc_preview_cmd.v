@@ -5,7 +5,7 @@ import common
 import os
 import strings
 
-fn inspect_doc_entry(path string, want_thumb bool, want_text bool, page int, scale int, max_chars int) DocEntry {
+fn inspect_doc_entry(path string, want_thumb bool, want_text bool, page int, scale int, max_chars int, persist bool) DocEntry {
 	mut name := os.base(path)
 	if name == '' {
 		name = path
@@ -49,7 +49,7 @@ fn inspect_doc_entry(path string, want_thumb bool, want_text bool, page int, sca
 	if is_image_ext(ext) {
 		it.kind = 'image'
 		it.thumb_path = if want_thumb && is_transcoded_image_ext(ext) {
-			render_transcoded_image_thumb(path, it.size, it.mtime, scale)
+			render_transcoded_image_thumb(path, it.size, it.mtime, scale, persist)
 		} else {
 			path
 		}
@@ -59,7 +59,7 @@ fn inspect_doc_entry(path string, want_thumb bool, want_text bool, page int, sca
 		it.kind = 'html'
 		it.format = 'HTML'
 		if want_thumb {
-			it.thumb_path = render_html_thumb(path, it.size, it.mtime, scale)
+			it.thumb_path = render_html_thumb(path, it.size, it.mtime, scale, persist)
 		}
 		if want_text {
 			src, lns := read_text_preview(path, max_chars)
@@ -71,23 +71,29 @@ fn inspect_doc_entry(path string, want_thumb bool, want_text bool, page int, sca
 	}
 	if is_pdf_ext(ext) || is_ps_ext(ext) {
 		it.kind = 'pdf'
-		if want_thumb && is_pdf_ext(ext) {
-			it.thumb_path = render_pdf_thumb(path, it.size, it.mtime, page, scale)
-		}
-		pages, title, exc := pdf_meta_and_text(path, page, want_text, max_chars)
-		it.page_count = pages
-		it.title = title
-		it.excerpt = exc
+		pdf_res := inspect_pdf_preview(path, it.size, it.mtime, page, scale, want_thumb && is_pdf_ext(ext), want_text, max_chars, persist)
+		it.thumb_path = pdf_res.thumb_path
+		it.page_count = pdf_res.pages
+		it.title = pdf_res.title
+		it.excerpt = pdf_res.excerpt
 		return it
 	}
 	if is_note_ext(ext) {
 		it.kind = 'note'
 		if want_thumb {
-			it.thumb_path = render_note_thumb(path, ext, it.size, it.mtime, page, scale)
+			// Run rawstroke render and info/text concurrently to cut cold-cache latency in half.
+			thumb_job := spawn render_note_thumb(path, ext, it.size, it.mtime, page, scale, persist)
+			meta_res := note_meta_and_text(path, page, want_text, max_chars)
+			it.thumb_path = thumb_job.wait()
+			it.page_count = meta_res.pages
+			it.title = meta_res.title
+			it.excerpt = meta_res.excerpt
+		} else {
+			meta_res := note_meta_and_text(path, page, want_text, max_chars)
+			it.page_count = meta_res.pages
+			it.title = meta_res.title
+			it.excerpt = meta_res.excerpt
 		}
-		pages, exc := note_meta_and_text(path, page, want_text, max_chars)
-		it.page_count = pages
-		it.excerpt = exc
 		return it
 	}
 	if is_office_ext(ext) {
@@ -108,7 +114,7 @@ fn inspect_doc_entry(path string, want_thumb bool, want_text bool, page int, sca
 	if is_video_ext(ext) {
 		it.kind = 'video'
 		if want_thumb {
-			it.thumb_path = render_video_thumb(path, it.size, it.mtime, scale)
+			it.thumb_path = render_video_thumb(path, it.size, it.mtime, scale, persist)
 		}
 		return it
 	}
@@ -126,6 +132,13 @@ fn inspect_doc_entry(path string, want_thumb bool, want_text bool, page int, sca
 		it.lines = lns
 	}
 	return it
+}
+
+
+struct DirSortItem {
+	is_file bool
+	lower   string
+	path    string
 }
 
 fn run_doc_list(args []string) int {
@@ -158,23 +171,19 @@ fn run_doc_list(args []string) int {
 		println('{"ok": false, "error": "Failed to read directory", "path": ${common.json_str(target)}, "entries": []}')
 		return 0
 	}
-	mut raw := []struct {
-		is_file bool
-		lower   string
-		path    string
-	}{}
+	mut raw := []DirSortItem{}
 	for fn_name in names {
 		if !show_hidden && fn_name.starts_with('.') {
 			continue
 		}
 		ep := os.join_path(target, fn_name)
-		raw << struct {
+		raw << DirSortItem{
 			is_file: !os.is_dir(ep)
 			lower:   fn_name.to_lower()
 			path:    ep
 		}
 	}
-	raw.sort_with_compare(fn (a &struct { is_file bool lower string path string }, b &struct { is_file bool lower string path string }) int {
+	raw.sort_with_compare(fn (a &DirSortItem, b &DirSortItem) int {
 		if a.is_file != b.is_file {
 			return if a.is_file { 1 } else { -1 }
 		}
@@ -191,7 +200,7 @@ fn run_doc_list(args []string) int {
 		ext := os.file_ext(ep).to_lower()
 		allow_thumb := thumbs && !is_html_ext(ext) && ((!is_pdf_ext(ext) && !is_note_ext(ext)) || pdf_rendered < 16)
 		want_txt := is_office_ext(ext) || is_known_text_ext(ext) || ext == '.desktop'
-		it := inspect_doc_entry(ep, allow_thumb, want_txt, 1, thumb_scale, 480)
+		it := inspect_doc_entry(ep, allow_thumb, want_txt, 1, thumb_scale, 480, false)
 		if (is_pdf_ext(ext) || is_note_ext(ext)) && it.thumb_path != '' {
 			pdf_rendered++
 		}
@@ -203,6 +212,18 @@ fn run_doc_list(args []string) int {
 	sb.write_string(']}')
 	println(sb.str())
 	return 0
+}
+
+fn cached_thumb_still_valid(json_text string) bool {
+	marker := '"thumbPath": "'
+	idx := json_text.index(marker) or { return true }
+	start := idx + marker.len
+	end := json_text.index_after('"', start) or { return true }
+	if end <= start {
+		return true
+	}
+	thumb := json_text[start..end]
+	return thumb == '' || (os.is_file(thumb) && os.file_size(thumb) > 0)
 }
 
 fn run_doc_file(args []string) int {
@@ -221,7 +242,30 @@ fn run_doc_file(args []string) int {
 			scale = common.imax(32, common.parse_int_safe(args[i]) or { 600 })
 		}
 	}
-	it := inspect_doc_entry(target, true, true, page, scale, 4000)
+	if os.is_file(target) {
+		size := i64(os.file_size(target))
+		mtime := os.file_last_mod_unix(target)
+		meta_dir := persistent_preview_meta_dir()
+		meta_key := doc_cache_key(target, size, mtime, page, scale)
+		meta_path := os.join_path(meta_dir, 'meta-${meta_key}.json')
+		if os.is_file(meta_path) && os.file_size(meta_path) > 0 {
+			if cached := os.read_file(meta_path) {
+				trimmed := cached.trim_space()
+				if trimmed.starts_with('{') && cached_thumb_still_valid(trimmed) {
+					println(trimmed)
+					return 0
+				}
+			}
+		}
+		it := inspect_doc_entry(target, true, true, page, scale, 4000, true)
+		serialized := serialize_doc_entry(it)
+		tmp_meta := os.join_path(meta_dir, 'meta-${meta_key}.${os.getpid()}.tmp.json')
+		os.write_file(tmp_meta, serialized) or {}
+		os.mv(tmp_meta, meta_path) or { os.rm(tmp_meta) or {} }
+		println(serialized)
+		return 0
+	}
+	it := inspect_doc_entry(target, true, true, page, scale, 4000, true)
 	println(serialize_doc_entry(it))
 	return 0
 }

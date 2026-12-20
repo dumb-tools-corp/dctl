@@ -32,7 +32,7 @@ dctl service run        # run in foreground (alias: dctl serve)
 | **Core** | `atomic-write`, `clipboard-folders`, `battery-limit`, `graceful-sleep`, `nightlight`, `annotate-ops`, `tail-jsonl`, `folder-peek` |
 | **System & Network** | `dsearch-settings`, `fetch-stocks`, `battery-history`, `wifi-qr`, `hotspot-ctl` |
 | **Media & Capture** | `list-wallpapers`, `wallpaper-contrast`, `annotate-image`, `scroll-capture`, `capture-prep`, `sample-color` |
-| **Document Preview** | `doc-preview file <path>`, `doc-preview list <dir>` (PDF, HTML, notes, Office, archives, `.webp`/`.avif` transcoding) |
+| **Document Preview** | `doc-preview file <path>`, `doc-preview list <dir>`, `thumbnail <path>... [--scale N]` (persistent cache in `$XDG_CACHE_HOME/dshell/thumbs`; PDF, HTML, notes, videos, `.webp`/`.avif` transcoding) |
 | **Widget Platform** | `widget <register\|scan\|sync-builtins\|list\|get\|approve\|set-perm\|set-status\|remove\|kv-*\|net\|exec\|host-exec\|sys-stats>` |
 | **Portal & Daemons** | `pick-folder`, `pick-image`, `set-avatar`, `show-in-folder`, `service`, `dtheme-host`, `nm-monitor`, `nm-connect`, `bluez-agent`, `screensaver-bridge`, `automount` |
 

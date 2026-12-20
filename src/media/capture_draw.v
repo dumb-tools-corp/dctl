@@ -74,8 +74,9 @@ fn run_annotate_draw(args []string) int {
 			if rw >= 4 && rh >= 4 {
 				pw := common.imax(2, rw / 14)
 				ph := common.imax(2, rh / 14)
-				argv << ['-region', '${rw}x${rh}+${lx}+${ty}', '-scale', '${pw}x${ph}!',
-					'-sample', '${rw}x${rh}!', '-blur', '0x3', '+region']
+				argv << ['(', '+clone', '-crop', '${rw}x${rh}+${lx}+${ty}', '+repage', '-scale',
+					'${pw}x${ph}!', '-sample', '${rw}x${rh}!', '-blur', '0x3', ')', '-geometry',
+					'+${lx}+${ty}', '-composite']
 			}
 		} else if kind == 'rect' {
 			x1 := common.obj_num(op, 'x1', 0.0) * f64(iw)
@@ -114,7 +115,7 @@ fn run_annotate_draw(args []string) int {
 			}
 			alpha := if kind == 'highlight' { 105 } else { 255 }
 			width := if kind == 'highlight' { stroke * 4 } else { stroke }
-			mut poly := 'polyline'
+			mut poly := 'stroke-linecap round stroke-linejoin round polyline'
 			for pv in pts {
 				pt := json_array(pv)
 				if pt.len < 2 {
@@ -125,11 +126,15 @@ fn run_annotate_draw(args []string) int {
 				poly += ' ${px:.2f},${py:.2f}'
 			}
 			argv << ['-fill', 'none', '-stroke', parse_rgba_css(col_hex, alpha), '-strokewidth',
-				'${width}', '-strokelinecap', 'round', '-strokelinejoin', 'round', '-draw', poly]
+				'${width}', '-draw', poly]
 		} else if kind == 'text' {
-			txt := common.obj_str(op, 'text', '').trim_space()
-			if txt == '' {
+			raw_txt := common.obj_str(op, 'text', '').trim_space()
+			if raw_txt == '' {
 				continue
+			}
+			mut txt := raw_txt.replace('%', '%%')
+			if txt.starts_with('@') {
+				txt = '\\' + txt
 			}
 			x := int(math.round(common.obj_num(op, 'x1', 0.0) * f64(iw)))
 			y := int(math.round(common.obj_num(op, 'y1', 0.0) * f64(ih)))
