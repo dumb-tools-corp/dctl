@@ -70,8 +70,17 @@ fn service_run() int {
 		listener.close() or {}
 	}
 
-	// Supervise screensaver-bridge and automount inside the unified service.
-	spawn cmd_screensaver_bridge([]string{})
+	// Supervise screensaver-bridge and automount inside the unified service,
+	// unless the dedicated dshell-screensaver.service unit is already active.
+	mut dedicated_bridge := false
+	if common.command_exists('systemctl') {
+		sr := common.capture_timeout(['systemctl', '--user', 'is-active', '--quiet',
+			'dshell-screensaver.service'], 1500)
+		dedicated_bridge = sr.exit_code == 0
+	}
+	if !dedicated_bridge {
+		spawn cmd_screensaver_bridge([]string{})
+	}
 	spawn cmd_automount([]string{})
 
 	for {
